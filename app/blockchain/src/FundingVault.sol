@@ -54,6 +54,7 @@ contract FundingVault is ReentrancyGuard {
     error FundingVault__MetadataCannotBeEmpty();
     error FundingVault__AmountExceededsLimit();
     error FundingVault__ProposalDoesNotExist();
+    error FundingVault__TooManyProposals();
     error FundingVault__AlreadyVoted();
     error FundingVault__TallyDateNotPassed();
     error FundingVault__NotEnoughBalance();
@@ -76,6 +77,9 @@ contract FundingVault is ReentrancyGuard {
 
     // State Variables //
     uint256 private s_proposalIdCounter;
+    /// @dev distributeFunds loops over every proposal in one transaction. This cap keeps that loop
+    /// well under the block and transaction gas limits, so proposal spam cannot lock the vault.
+    uint256 private constant MAX_PROPOSALS = 100;
     IERC20 private immutable i_fundingToken;
     IERC20 private immutable i_votingToken;
     VotingPowerToken private immutable i_votingPowerToken;
@@ -211,6 +215,9 @@ contract FundingVault is ReentrancyGuard {
         if (_recipient == address(0)) {
             revert FundingVault__CannotBeAZeroAddress();
         }
+        if (s_proposalIdCounter >= MAX_PROPOSALS) {
+            revert FundingVault__TooManyProposals();
+        }
         s_proposalIdCounter++;
         s_proposals[s_proposalIdCounter] = Proposal(_metadata, _minimumAmount, _maximumAmount, _recipient);
         s_proposerToProposalIds[msg.sender].push(s_proposalIdCounter);
@@ -254,7 +261,7 @@ contract FundingVault is ReentrancyGuard {
         // 1.totalVotes is multiplied by 1e18 to avoid rounding errors
         // 2.transferable is divided by 1e18 to get the actual amount
         uint256 totalVotes = s_votes[_proposalId] * 1e18;
-        Proposal memory proposal = s_proposals[_proposalId];
+        Proposal storage proposal = s_proposals[_proposalId];
         /**
          * Let:
          * `V(p)` be the number of votingPowerTokens assigned to proposal `p`
@@ -294,7 +301,7 @@ contract FundingVault is ReentrancyGuard {
         for (uint256 i = 1; i <= s_proposalIdCounter; i++) {
             uint256 amount = calculateFundingToBeReceived(i);
             if (amount > 0) {
-                Proposal memory proposal = s_proposals[i];
+                Proposal storage proposal = s_proposals[i];
                 uint256 fee = (amount * platformFeePercentage) / 100;
                 amount -= fee;
                 feeAmount += fee;
